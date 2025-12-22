@@ -1,0 +1,654 @@
+import React, { useState, useEffect } from 'react';
+import { CheckCircle, AlertCircle, RefreshCw, MapPin, ArrowRight, Plus, Minus, Briefcase, Zap, Shield, Clock, Share2, Download, Printer } from 'lucide-react';
+
+const App = () => {
+  // --- 상태 관리 ---
+  const [step, setStep] = useState(1); // 1: 기본정보, 2: 공간구성, 3: 등급/옵션, 4: 결과
+  const [address, setAddress] = useState(''); 
+  const [totalArea, setTotalArea] = useState(150); // 평수
+  const [employees, setEmployees] = useState(20); // 직원 수
+  const [showToast, setShowToast] = useState(false); // 공유 알림 토스트
+
+  // 룸 구성
+  const [rooms, setRooms] = useState({
+    focus: 0,   // 1~2인 포커스룸
+    small: 1,   // 4~6인 미팅룸
+    medium: 1,  // 8~10인 미팅룸
+    large: 0,   // 12인+ 대회의실
+    executive: 1 // 임원실
+  });
+
+  const [selectedGrade, setSelectedGrade] = useState(null);
+  
+  // 별도 공사 옵션 (숨은 비용)
+  const [addOptions, setAddOptions] = useState({
+    hvac: false,   // 냉난방기 신설/이설
+    fire: false,   // 소방 설비 증설
+    weekend: false // 야간/주말 공사
+  });
+
+  // --- 상수 및 데이터 ---
+  const AREA_PER_EMPLOYEE = 1.3; 
+
+  const ROOM_SPECS = {
+    focus: { label: '포커스룸 (1-2인)', size: 1.5 },
+    small: { label: '소형 회의실 (4-6인)', size: 4.0 },
+    medium: { label: '중형 회의실 (8-10인)', size: 7.5 },
+    large: { label: '대형 회의실 (12인+)', size: 12.0 },
+    executive: { label: '임원실', size: 5.5 }
+  };
+
+  // 업종별 추천 프리셋 데이터
+  const PRESETS = {
+    it: {
+      label: 'IT / 스타트업',
+      desc: '자유로운 소통과 몰입을 위한 구성',
+      config: { focus: 3, small: 2, medium: 1, large: 0, executive: 0 }
+    },
+    law: {
+      label: '법무 / 전문직',
+      desc: '프라이버시와 개별 집무실 중심',
+      config: { focus: 0, small: 1, medium: 1, large: 1, executive: 3 }
+    },
+    general: {
+      label: '일반 / 영업',
+      desc: '표준적인 회의실과 임원실 배분',
+      config: { focus: 1, small: 1, medium: 1, large: 1, executive: 1 }
+    }
+  };
+
+  const GRADES = {
+    economy: {
+      id: 'economy',
+      name: '이코노미',
+      engName: 'ECONOMY',
+      desc: '합리적인 비용의 실용적 오피스',
+      basePrice: 150, 
+    },
+    standard: {
+      id: 'standard',
+      name: '스탠다드',
+      engName: 'STANDARD',
+      desc: '디자인과 기능의 밸런스 (가장 추천)',
+      basePrice: 200, 
+    },
+    premium: {
+      id: 'premium',
+      name: '프리미엄',
+      engName: 'PREMIUM',
+      desc: '기업 아이덴티티를 담은 하이엔드',
+      basePrice: 250, 
+    }
+  };
+
+  // --- 계산 로직 ---
+  const calculateUsedArea = () => {
+    const employeeArea = employees * AREA_PER_EMPLOYEE;
+    let roomArea = 0;
+    Object.keys(rooms).forEach(key => {
+      roomArea += rooms[key] * ROOM_SPECS[key].size;
+    });
+    const baseUsed = employeeArea + roomArea;
+    const circulation = baseUsed * 0.25; 
+    return baseUsed + circulation;
+  };
+
+  const usedArea = calculateUsedArea();
+  const utilizationRate = (usedArea / totalArea) * 100;
+  const isOverCapacity = utilizationRate > 100;
+
+  const calculateCost = () => {
+    if (!selectedGrade) return 0;
+    
+    // 1. 기본 인테리어 비용
+    const baseCost = totalArea * GRADES[selectedGrade].basePrice * 10000; 
+    
+    // 2. 룸 조성 비용 (벽체/유리/도어 등)
+    const totalRooms = Object.values(rooms).reduce((a, b) => a + b, 0);
+    const roomSurcharge = totalRooms * 150 * 10000; 
+
+    // 3. 별도 공사 비용 (Hidden Costs)
+    let optionCost = 0;
+    // 냉난방: 평당 10만원 가정 (신설/이설 혼합 평균)
+    if (addOptions.hvac) optionCost += totalArea * 100000; 
+    // 소방: 평당 3만원 가정
+    if (addOptions.fire) optionCost += totalArea * 30000;
+    
+    let total = baseCost + roomSurcharge + optionCost;
+
+    // 야간/주말 공사 할증 (전체 공사비의 약 10% 추가)
+    if (addOptions.weekend) total = total * 1.1;
+
+    return total;
+  };
+
+  const formatCompactMoney = (amount) => {
+    const uk = Math.floor(amount / 100000000);
+    const man = Math.floor((amount % 100000000) / 10000);
+    
+    let result = '';
+    if (uk > 0) result += `${uk}억 `;
+    if (man > 0) result += `${man}만`;
+    if (result === '') result = '0'; 
+    return result + '원';
+  };
+
+  // 핸들러
+  const applyPreset = (type) => {
+    setRooms(PRESETS[type].config);
+  };
+
+  const toggleOption = (key) => {
+    setAddOptions(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleShare = () => {
+    navigator.clipboard.writeText(window.location.href).then(() => {
+      setShowToast(true);
+      setTimeout(() => setShowToast(false), 3000);
+    });
+  };
+
+  // --- UI Components ---
+  const ProgressBar = ({ current, total }) => (
+    <div className="w-full bg-zinc-100 h-[2px] mb-8 no-print">
+      <div 
+        className="bg-black h-[2px] transition-all duration-500 ease-out"
+        style={{ width: `${(current / total) * 100}%` }}
+      ></div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-white flex justify-center items-start pt-6 sm:pt-12 p-4 font-sans text-zinc-900 selection:bg-black selection:text-white print:p-0 print:pt-0">
+      <div className="w-full max-w-lg bg-white print:max-w-none print:w-full">
+        
+        {/* Header */}
+        <header className="mb-6 relative flex justify-between items-end border-b border-black pb-4 print:border-none">
+          <div>
+            <p className="text-xs font-bold tracking-widest text-zinc-500 mb-1">OFFICE INTERIOR</p>
+            <h1 className="text-3xl font-bold tracking-tight text-black">
+              예상 견적서
+            </h1>
+          </div>
+          
+          <div className="flex gap-3 no-print">
+            <button 
+              onClick={handleShare}
+              className="text-zinc-400 hover:text-black transition-colors"
+              title="링크 복사"
+            >
+              <Share2 size={20} />
+            </button>
+            {step > 1 && (
+               <button 
+                 onClick={() => {
+                    setStep(1);
+                    setTotalArea(150);
+                    setEmployees(20);
+                    setAddress('');
+                    setSelectedGrade(null);
+                    setAddOptions({ hvac: false, fire: false, weekend: false });
+                 }}
+                 className="text-xs font-medium text-zinc-400 hover:text-black transition-colors flex items-center gap-1"
+               >
+                 <RefreshCw size={14} /> 초기화
+               </button>
+            )}
+          </div>
+        </header>
+
+        {/* Toast Notification */}
+        {showToast && (
+          <div className="fixed top-4 left-1/2 transform -translate-x-1/2 bg-black text-white text-xs px-4 py-2 rounded-full shadow-lg z-50 animate-fade-in-up">
+            링크가 클립보드에 복사되었습니다!
+          </div>
+        )}
+
+        <div className="fade-in">
+          <ProgressBar current={step} total={4} />
+
+          {/* STEP 1: 기본 정보 */}
+          {step === 1 && (
+            <div className="space-y-10 animate-fade-in-up">
+              <div>
+                <h2 className="text-xl font-medium mb-6">프로젝트 기본 정보</h2>
+                
+                <div className="group mb-8">
+                  <label className="block text-xs font-bold text-zinc-400 mb-2 tracking-wide">
+                    현장 주소
+                  </label>
+                  <div className="flex items-center border-b border-zinc-300 pb-2 group-focus-within:border-black transition-colors">
+                    <input 
+                      type="text" 
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="시/구/동을 입력해주세요"
+                      className="flex-1 bg-transparent outline-none text-lg text-black placeholder-zinc-300 font-medium h-10"
+                    />
+                    <div className="pl-4 pr-2">
+                      <MapPin size={24} className="text-zinc-400 group-focus-within:text-black transition-colors" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mb-8">
+                  <div className="flex justify-between items-end mb-4">
+                     <label className="block text-xs font-bold text-zinc-400 tracking-wide">
+                      임대 면적
+                    </label>
+                    <div className="flex items-baseline gap-1">
+                      <input 
+                        type="number" 
+                        value={totalArea}
+                        onChange={(e) => setTotalArea(Number(e.target.value))}
+                        className="w-24 text-right text-3xl font-bold text-black bg-transparent outline-none border-b border-transparent focus:border-black transition-colors p-0"
+                      />
+                      <span className="text-zinc-500 font-medium">평</span>
+                    </div>
+                  </div>
+                  <input 
+                    type="range" 
+                    min="10" 
+                    max="500" 
+                    step="1" 
+                    value={totalArea} 
+                    onChange={(e) => setTotalArea(Number(e.target.value))}
+                    className="w-full h-[2px] bg-zinc-200 appearance-none cursor-pointer accent-black"
+                  />
+                </div>
+
+                <div className="mb-8">
+                  <label className="block text-xs font-bold text-zinc-400 mb-4 tracking-wide">
+                    상주 인원
+                  </label>
+                  <div className="flex items-center justify-between border border-zinc-200 p-2">
+                    <button 
+                      onClick={() => setEmployees(Math.max(1, employees - 1))}
+                      className="w-12 h-12 flex items-center justify-center text-zinc-400 hover:text-black hover:bg-zinc-50 transition-colors"
+                    ><Minus size={18}/></button>
+                    <div className="flex items-baseline gap-1">
+                       <input 
+                        type="number"
+                        value={employees}
+                        onChange={(e) => setEmployees(Math.max(1, Number(e.target.value)))}
+                        className="w-20 text-center text-2xl font-bold text-black bg-transparent outline-none"
+                      />
+                      <span className="text-zinc-500 font-medium">명</span>
+                    </div>
+                    <button 
+                       onClick={() => setEmployees(employees + 1)}
+                       className="w-12 h-12 flex items-center justify-center text-zinc-400 hover:text-black hover:bg-zinc-50 transition-colors"
+                    ><Plus size={18}/></button>
+                  </div>
+                </div>
+              </div>
+
+              <button 
+                onClick={() => {
+                  if(!address) {
+                    alert('정확한 견적을 위해 주소를 입력해주세요.');
+                    return;
+                  }
+                  setStep(2);
+                }}
+                className="w-full bg-black text-white font-medium py-4 text-lg hover:bg-zinc-800 transition-colors flex justify-between px-6 items-center group"
+              >
+                <span>다음 단계</span>
+                <ArrowRight size={20} className="group-hover:translate-x-1 transition-transform" />
+              </button>
+            </div>
+          )}
+
+          {/* STEP 2: 공간 구성 */}
+          {step === 2 && (
+            <div className="space-y-8 animate-fade-in-up">
+              <div className="flex justify-between items-end border-b border-zinc-100 pb-2">
+                <h2 className="text-xl font-medium">공간 상세 구성</h2>
+                <span className={`text-xs font-bold px-2 py-1 ${isOverCapacity ? 'text-red-600 bg-red-50' : 'text-zinc-600 bg-zinc-100'}`}>
+                  {isOverCapacity ? '공간 부족' : '구성 적합'}
+                </span>
+              </div>
+
+              {/* 업종별 추천 프리셋 버튼 */}
+              <div>
+                <label className="block text-xs font-bold text-zinc-400 mb-3 tracking-wide flex items-center gap-1">
+                  <Briefcase size={12}/> 업종별 추천 구성 (클릭 시 자동 적용)
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {Object.entries(PRESETS).map(([key, data]) => (
+                    <button
+                      key={key}
+                      onClick={() => applyPreset(key)}
+                      className="border border-zinc-200 p-3 text-left hover:border-black hover:bg-zinc-50 transition-all group"
+                    >
+                      <div className="text-sm font-bold text-zinc-800 group-hover:text-black">{data.label}</div>
+                      <div className="text-[10px] text-zinc-400 mt-1 leading-tight">{data.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Usage Bar */}
+              <div className="relative pt-2">
+                 <div className="flex justify-between text-xs font-bold text-zinc-400 mb-2 tracking-wider">
+                    <span>공간 활용률</span>
+                    <span>{Math.round(utilizationRate)}%</span>
+                 </div>
+                 <div className="w-full bg-zinc-100 h-1">
+                    <div 
+                      style={{ width: `${Math.min(utilizationRate, 100)}%` }} 
+                      className={`h-full transition-all duration-500 ${isOverCapacity ? 'bg-red-500' : 'bg-black'}`}
+                    ></div>
+                 </div>
+              </div>
+
+              {/* Room List */}
+              <div className="space-y-0 divide-y divide-zinc-100 max-h-[35vh] overflow-y-auto custom-scrollbar">
+                {Object.keys(rooms).map((key) => (
+                  <div key={key} className="flex items-center justify-between py-4 group">
+                    <div>
+                      <div className="font-bold text-sm text-zinc-900">{ROOM_SPECS[key].label}</div>
+                      <div className="text-xs text-zinc-400 mt-1">{ROOM_SPECS[key].size}평</div>
+                    </div>
+                    <div className="flex items-center gap-4">
+                      <button 
+                        onClick={() => setRooms({...rooms, [key]: Math.max(0, rooms[key] - 1)})}
+                        className="w-8 h-8 flex items-center justify-center rounded-full border border-zinc-200 text-zinc-400 hover:border-black hover:text-black transition-colors"
+                      ><Minus size={14}/></button>
+                      <span className="w-6 text-center font-bold text-lg">{rooms[key]}</span>
+                      <button 
+                        onClick={() => setRooms({...rooms, [key]: rooms[key] + 1})}
+                        className="w-8 h-8 flex items-center justify-center rounded-full border border-zinc-200 text-zinc-400 hover:border-black hover:text-black transition-colors"
+                      ><Plus size={14}/></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              
+              <div className="flex gap-4 pt-4">
+                <button 
+                  onClick={() => setStep(1)}
+                  className="w-1/3 py-4 text-zinc-400 font-medium hover:text-black transition-colors border-b border-transparent hover:border-black text-sm"
+                >
+                  이전
+                </button>
+                <button 
+                  onClick={() => setStep(3)}
+                  disabled={isOverCapacity}
+                  className={`w-2/3 py-4 text-white font-medium flex justify-center items-center gap-2 transition-colors ${isOverCapacity ? 'bg-zinc-300 cursor-not-allowed' : 'bg-black hover:bg-zinc-800'}`}
+                >
+                  다음 단계
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: 등급 및 옵션 선택 */}
+          {step === 3 && (
+            <div className="space-y-8 animate-fade-in-up">
+              <h2 className="text-xl font-medium">견적 옵션 설정</h2>
+
+              {/* 등급 선택 */}
+              <div className="space-y-3">
+                <label className="text-xs font-bold text-zinc-400 tracking-wide uppercase">Interior Grade</label>
+                {Object.values(GRADES).map((grade) => (
+                  <div 
+                    key={grade.id}
+                    onClick={() => setSelectedGrade(grade.id)}
+                    className={`cursor-pointer group relative p-4 border transition-all duration-300 ${
+                      selectedGrade === grade.id 
+                        ? 'border-black bg-black text-white' 
+                        : 'border-zinc-200 bg-white hover:border-black'
+                    }`}
+                  >
+                    <div className="flex justify-between items-baseline mb-1">
+                      <div className="flex items-center gap-2">
+                        <h3 className={`font-bold tracking-wider ${selectedGrade === grade.id ? 'text-white' : 'text-black'}`}>
+                          {grade.name}
+                        </h3>
+                        <span className={`text-[10px] ${selectedGrade === grade.id ? 'text-zinc-400' : 'text-zinc-400'}`}>
+                           {grade.engName}
+                        </span>
+                      </div>
+                      <span className={`text-sm font-medium ${selectedGrade === grade.id ? 'text-zinc-300' : 'text-zinc-600'}`}>
+                        {grade.basePrice}만원~ / 평
+                      </span>
+                    </div>
+                    <p className={`text-xs ${selectedGrade === grade.id ? 'text-zinc-400' : 'text-zinc-500'}`}>
+                      {grade.desc}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {/* 별도 공사 옵션 */}
+              <div className="pt-2">
+                <label className="text-xs font-bold text-zinc-400 tracking-wide uppercase block mb-3">
+                  Additional Construction (별도 공사)
+                </label>
+                <div className="space-y-2">
+                  <div 
+                    onClick={() => toggleOption('hvac')}
+                    className={`flex items-center justify-between p-3 border cursor-pointer transition-colors ${addOptions.hvac ? 'border-black bg-zinc-50' : 'border-zinc-200'}`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Zap size={18} className={addOptions.hvac ? 'text-black' : 'text-zinc-400'} />
+                      <div>
+                        <div className="text-sm font-bold text-zinc-900">냉난방기 신설/이설</div>
+                        <div className="text-[10px] text-zinc-500">FCU/EHP 위치 변경 및 증설 필요 시</div>
+                      </div>
+                    </div>
+                    <div className={`w-5 h-5 border flex items-center justify-center ${addOptions.hvac ? 'border-black bg-black text-white' : 'border-zinc-300'}`}>
+                      {addOptions.hvac && <CheckCircle size={12} />}
+                    </div>
+                  </div>
+
+                  <div 
+                    onClick={() => toggleOption('fire')}
+                    className={`flex items-center justify-between p-3 border cursor-pointer transition-colors ${addOptions.fire ? 'border-black bg-zinc-50' : 'border-zinc-200'}`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Shield size={18} className={addOptions.fire ? 'text-black' : 'text-zinc-400'} />
+                      <div>
+                        <div className="text-sm font-bold text-zinc-900">소방 설비 증설</div>
+                        <div className="text-[10px] text-zinc-500">룸 조성에 따른 감지기/스프링클러 증설</div>
+                      </div>
+                    </div>
+                    <div className={`w-5 h-5 border flex items-center justify-center ${addOptions.fire ? 'border-black bg-black text-white' : 'border-zinc-300'}`}>
+                      {addOptions.fire && <CheckCircle size={12} />}
+                    </div>
+                  </div>
+
+                  <div 
+                    onClick={() => toggleOption('weekend')}
+                    className={`flex items-center justify-between p-3 border cursor-pointer transition-colors ${addOptions.weekend ? 'border-black bg-zinc-50' : 'border-zinc-200'}`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Clock size={18} className={addOptions.weekend ? 'text-black' : 'text-zinc-400'} />
+                      <div>
+                        <div className="text-sm font-bold text-zinc-900">야간/주말 공사 필수</div>
+                        <div className="text-[10px] text-zinc-500">빌딩 규정상 평일 주간 공사 불가 시</div>
+                      </div>
+                    </div>
+                    <div className={`w-5 h-5 border flex items-center justify-center ${addOptions.weekend ? 'border-black bg-black text-white' : 'border-zinc-300'}`}>
+                      {addOptions.weekend && <CheckCircle size={12} />}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex gap-4 pt-2">
+                <button 
+                  onClick={() => setStep(2)}
+                  className="w-1/3 py-4 text-zinc-400 font-medium hover:text-black transition-colors border-b border-transparent hover:border-black text-sm"
+                >
+                  이전
+                </button>
+                <button 
+                  onClick={() => {
+                    if(!selectedGrade) {
+                      alert('인테리어 등급을 선택해주세요.');
+                      return;
+                    }
+                    setStep(4);
+                  }}
+                  className="w-2/3 py-4 bg-black text-white font-medium hover:bg-zinc-800 transition-colors"
+                >
+                  견적 확인하기
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 4: 견적 결과 */}
+          {step === 4 && (
+            <div className="animate-fade-in-up">
+              <div className="border border-black p-8 relative bg-white print:border-none print:p-0">
+                <div className="absolute top-0 left-0 bg-black text-white text-xs font-bold px-3 py-1 tracking-widest no-print">
+                  ESTIMATED COST
+                </div>
+                
+                <div className="text-center py-6 border-b border-zinc-100 print:border-black">
+                  <h3 className="text-zinc-500 text-sm font-medium mb-2 tracking-wide print:text-black">
+                    TOTAL ESTIMATE
+                  </h3>
+                  <div className="text-4xl md:text-5xl font-bold text-black tracking-tighter mb-1">
+                    {formatCompactMoney(calculateCost())}
+                  </div>
+                  <p className="text-[11px] text-zinc-400 print:text-zinc-600">
+                    * {GRADES[selectedGrade].name} 등급 + 룸 조성비 + 선택 옵션 포함 (VAT 별도)
+                  </p>
+                </div>
+
+                <div className="pt-6 space-y-4">
+                  {/* 기본 정보 */}
+                   <div className="flex justify-between text-sm items-center">
+                    <span className="text-zinc-500 font-medium print:text-black">PROJECT INFO</span>
+                    <span className="font-bold text-right">{address}<br/>{totalArea}평 / {employees}명</span>
+                  </div>
+
+                  {/* 룸 구성 */}
+                  <div className="pt-2 border-t border-zinc-100 print:border-zinc-300">
+                    <span className="text-zinc-500 text-sm block mb-2 font-medium print:text-black">SPACE PLAN</span>
+                    <div className="flex flex-wrap gap-2">
+                      {Object.entries(rooms).map(([key, count]) => (
+                        count > 0 && (
+                          <span key={key} className="bg-zinc-100 text-zinc-800 text-xs px-2 py-1 font-medium print:border print:border-zinc-300 print:bg-white">
+                            {ROOM_SPECS[key].label.split('(')[0]} {count}
+                          </span>
+                        )
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 추가된 옵션 표시 */}
+                  {(addOptions.hvac || addOptions.fire || addOptions.weekend) && (
+                    <div className="pt-2 border-t border-zinc-100 print:border-zinc-300">
+                      <span className="text-zinc-500 text-sm block mb-2 font-medium print:text-black">ADD-ONS</span>
+                      <ul className="text-xs text-zinc-600 space-y-1 print:text-zinc-800">
+                        {addOptions.hvac && <li>• 냉난방기 공사 포함</li>}
+                        {addOptions.fire && <li>• 소방 설비 증설 포함</li>}
+                        {addOptions.weekend && <li>• 야간/주말 공사 할증 적용</li>}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+                
+                {/* 인쇄 시에만 보이는 푸터 */}
+                <div className="hidden print:block mt-12 pt-4 border-t border-black text-center">
+                   <p className="text-sm font-bold">OFFICE INTERIOR ESTIMATOR</p>
+                   <p className="text-xs text-zinc-500">본 견적서는 모의 계산 결과이며 실측 후 변동될 수 있습니다.</p>
+                </div>
+              </div>
+
+              <div className="mt-6 flex flex-col gap-3 no-print">
+                <button 
+                  onClick={() => window.print()} 
+                  className="w-full bg-black text-white font-medium py-4 text-lg hover:bg-zinc-800 transition-colors flex items-center justify-center gap-2"
+                >
+                  <Printer size={20} />
+                  <span>PDF로 저장 / 인쇄</span>
+                </button>
+                <button 
+                  onClick={() => {
+                    setStep(1);
+                    setTotalArea(150);
+                    setEmployees(20);
+                    setAddress('');
+                    setSelectedGrade(null);
+                    setAddOptions({ hvac: false, fire: false, weekend: false });
+                  }}
+                  className="w-full py-4 text-zinc-400 font-medium hover:text-black transition-colors text-sm"
+                >
+                  새로운 견적 내기
+                </button>
+              </div>
+              
+              <div className="mt-8 pt-6 border-t border-zinc-100 no-print">
+                <p className="text-[11px] text-zinc-400 leading-relaxed text-center font-light">
+                  본 견적은 초기 예산 수립을 위한 모의 계산 결과입니다. <br/>
+                  건물 현장 상황(천장고, 엘리베이터 양중 여부, 공조 방식 등)에 따라 <br/>
+                  실제 견적과 상이할 수 있으므로 전문가의 현장 실측이 필요합니다.
+                </p>
+              </div>
+            </div>
+          )}
+
+        </div>
+      </div>
+      
+      <style>{`
+        @keyframes fadeInUp {
+          from { opacity: 0; transform: translateY(20px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in-up {
+          animation: fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        input[type=range] {
+           -webkit-appearance: none; 
+           background: transparent; 
+        }
+        input[type=range]::-webkit-slider-thumb {
+           -webkit-appearance: none;
+           height: 16px;
+           width: 16px;
+           border-radius: 50%;
+           background: #000;
+           cursor: pointer;
+           margin-top: -7px; 
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+           width: 100%;
+           height: 2px;
+           cursor: pointer;
+           background: #e4e4e7;
+        }
+        
+        /* 인쇄 및 PDF 저장 전용 스타일 */
+        @media print {
+          .no-print {
+            display: none !important;
+          }
+          body {
+            background-color: white;
+            color: black;
+          }
+          .min-h-screen {
+            min-height: auto;
+            padding: 0;
+            margin: 0;
+          }
+          /* 배경색 출력을 위한 설정 */
+          * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+        }
+      `}</style>
+    </div>
+  );
+};
+
+export default App;
